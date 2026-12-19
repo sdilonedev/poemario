@@ -1,0 +1,56 @@
+---
+import Base from '../layouts/Base.astro';
+import Ornament from '../components/Ornament.astro';
+import { getClient } from '../lib/supabase';
+import { excerpt, formatShort } from '../lib/format';
+
+type Row = { title: string; slug: string; body: string; published_at: string | null };
+
+const { data, error } = await getClient()
+  .from('poems')
+  .select('title, slug, body, published_at')
+  .eq('published', true)
+  .order('published_at', { ascending: false });
+
+if (error) console.error('[index] Supabase:', error.message);
+
+// Caché en el CDN: rápido para los lectores, y un poema nuevo aparece en ~1 minuto.
+Astro.response.headers.set(
+  'Cache-Control',
+  error
+    ? 'no-store'
+    : 'public, max-age=0, s-maxage=60, stale-while-revalidate=600'
+);
+
+const poems = (data ?? []) as Row[];
+---
+
+<Base>
+  <h1 class="page-title">Índice</h1>
+  <Ornament />
+
+  {
+    error ? (
+      <p class="empty">El cuaderno no abre en este momento. Vuelve en unos minutos.</p>
+    ) : poems.length === 0 ? (
+      <p class="empty">Aún no hay poemas publicados. Pronto habrá versos aquí.</p>
+    ) : (
+      <ul class="toc">
+        {poems.map((p) => (
+          <li>
+            <a href={`/poema/${p.slug}`}>
+              <div class="toc-row">
+                <span class="toc-title">{p.title}</span>
+                <span class="toc-leader" aria-hidden="true" />
+                <time class="toc-date" datetime={p.published_at ?? undefined}>
+                  {formatShort(p.published_at)}
+                </time>
+              </div>
+              <p class="toc-excerpt">{excerpt(p.body)}</p>
+            </a>
+          </li>
+        ))}
+      </ul>
+    )
+  }
+</Base>

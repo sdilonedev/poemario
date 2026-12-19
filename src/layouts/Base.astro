@@ -1,0 +1,60 @@
+---
+import '@fontsource/eb-garamond/latin-400.css';
+import '@fontsource/eb-garamond/latin-400-italic.css';
+import '@fontsource/eb-garamond/latin-500.css';
+import '@fontsource/im-fell-english/latin-400.css';
+import '@fontsource/im-fell-english/latin-400-italic.css';
+import '../styles/global.css';
+
+// Precarga de las dos fuentes principales para que el texto aparezca rápido
+import garamond from '@fontsource/eb-garamond/files/eb-garamond-latin-400-normal.woff2?url';
+import fell from '@fontsource/im-fell-english/files/im-fell-english-latin-400-normal.woff2?url';
+
+import Ornament from '../components/Ornament.astro';
+import { SITE } from '../config';
+
+interface Props {
+  title?: string;
+  description?: string;
+  noindex?: boolean;
+}
+
+const { title, description = SITE.description, noindex = false } = Astro.props;
+const fullTitle = title ? `${title} · ${SITE.name}` : `${SITE.name} — ${SITE.tagline}`;
+const canonical = Astro.site ? new URL(Astro.url.pathname, Astro.site).href : undefined;
+const year = new Date().getFullYear();
+---
+
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{fullTitle}</title>
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#f3ead6" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#1c1711" media="(prefers-color-scheme: dark)" />
+    {noindex && <meta name="robots" content="noindex, nofollow" />}
+    {canonical && <link rel="canonical" href={canonical} />}
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preload" href={garamond} as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href={fell} as="font" type="font/woff2" crossorigin />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={fullTitle} />
+    <meta property="og:description" content={description} />
+    <meta property="og:locale" content="es_ES" />
+    <slot name="head" />
+  </head>
+  <body>
+    <a class="skip" href="#contenido">Saltar al contenido</a>
+    <header class="masthead wrap">
+      <div class="frame">
+        <a class="brand" href="/">{SITE.name}</a>
+      </div>
+    </header>
+
+    <main id="contenido" class="wrap">
+      <slot />
+    </main>
+  </body>
+</html>

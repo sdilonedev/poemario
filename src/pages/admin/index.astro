@@ -1,0 +1,460 @@
+---
+import Base from '../../layouts/Base.astro';
+
+// Esta página es estática: toda la lógica corre en el navegador con tu sesión de Supabase.
+// La seguridad real la imponen las políticas RLS de la base de datos (ver supabase/schema.sql).
+export const prerender = true;
+---
+
+<Base title="Panel" noindex>
+  <div id="app">
+    <p class="loading">Abriendo el cuaderno…</p>
+  </div>
+  <noscript><p class="notice error">El panel necesita JavaScript.</p></noscript>
+
+  <dialog id="confirm" aria-labelledby="c-title">
+    <form method="dialog">
+      <h2 id="c-title"></h2>
+      <p id="c-text"></p>
+      <div class="actions">
+        <button class="btn btn-danger" id="c-ok" value="ok"></button>
+        <button class="btn btn-quiet" value="cancel" autofocus>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+</Base>
+
+<script>
+  import { getClient, type Poem } from '../../lib/supabase';
+
+  type Row = Pick<Poem, 'id' | 'title' | 'slug' | 'published' | 'published_at' | 'updated_at'>;
+  type Kid = Node | string | null | false | undefined;
+
+  const sb = getClient(true);
+  const app = document.getElementById('app') as HTMLElement;
+  const dlg = document.getElementById('confirm') as HTMLDialogElement;
+
+  let view: 'login' | 'list' | 'edit' = 'login';
+  let dirty = false;
+  let timer: number | undefined;
+
+  /* ───────── utilidades ───────── */
+
+  /** Crea elementos de forma segura (nunca interpreta HTML). */
+  function h<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    attrs: Record<string, any> = {},
+    ...kids: Kid[]
+  ): HTMLElementTagNameMap[K] {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v == null || v === false) continue;
+      if (k === 'class') el.className = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (k in el) (el as any)[k] = v;
+      else el.setAttribute(k, v === true ? '' : String(v));
+    }
+    for (const kid of kids) if (kid) el.append(kid);
+    return el;
+  }
+
+  function mount(...nodes: Node[]) {
+    clearInterval(timer);
+    app.replaceChildren(...nodes);
+    window.scrollTo({ top: 0 });
+  }
+
+  const notice = (msg: string, error = false) =>
+    h('p', { class: 'notice' + (error ? ' error' : ''), role: error ? 'alert' : 'status' }, msg);
+
+  const slugify = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 80);
+
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const isoToDate = (iso: string | null) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  };
+  const dateToIso = (v: string) => (v ? new Date(v + 'T12:00:00').toISOString() : null);
+  const niceDate = (iso: string | null) =>
+    iso
+      ? new Intl.DateTimeFormat('es', { day: 'numeric', month: 'long', year: 'numeric' }).format(
+          new Date(iso)
+        )
+      : '';
+
+  type Err = { message?: string; code?: string; status?: number };
+  const DENIED =
+    'Este correo no tiene permiso para escribir. Revisa que sea el mismo que pusiste en el SQL de Supabase.';
+
+  function friendly(err: Err): string {
+    const m = err.message ?? '';
+    if (err.code === '23505') return 'Ya existe un poema con ese enlace. Cambia el campo «Enlace».';
+    if (/row-level security|permission denied/i.test(m)) return DENIED;
+    if (/failed to fetch|network|load failed/i.test(m)) return 'Sin conexión. Inténtalo de nuevo.';
+    return m || 'Algo salió mal. Inténtalo de nuevo.';
+  }
+
+  const isAuthError = (err: Err) => /jwt|expired|not authenticated/i.test(err.message ?? '') || err.status === 401;
+
+  function ask(title: string, text: string, okLabel: string): Promise<boolean> {
+    (document.getElementById('c-title') as HTMLElement).textContent = title;
+    (document.getElementById('c-text') as HTMLElement).textContent = text;
+    (document.getElementById('c-ok') as HTMLElement).textContent = okLabel;
+    dlg.returnValue = '';
+    return new Promise((resolve) => {
+      dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true });
+      dlg.showModal();
+    });
+  }
+
+  window.addEventListener('beforeunload', (e) => {
+    if (dirty) {
+      e.preventDefault();
+      e.returnValue = '';
+    }
+  });
+
+  /* ───────── acceso: correo y contraseña ───────── */
+
+  function showLogin() {
+    view = 'login';
+    dirty = false;
+
+    const msg = h('div');
+    const email = h('input', {
+      id: 'email',
+      type: 'email',
+      required: true,
+      autocomplete: 'username',
+      inputmode: 'email',
+      autocapitalize: 'none',
+      placeholder: 'tu@correo.com',
+    });
+    const pass = h('input', {
+      id: 'password',
+      type: 'password',
+      required: true,
+      autocomplete: 'current-password',
+    });
+    const btn = h('button', { class: 'btn btn-primary', type: 'submit' }, 'Entrar');
+
+    const form = h(
+      'form',
+      {
+        class: 'login',
+        onsubmit: async (e: Event) => {
+          e.preventDefault();
+          btn.disabled = true;
+          btn.textContent = 'Entrando…';
+          const { error } = await sb.auth.signInWithPassword({
+            email: email.value.trim().toLowerCase(),
+            password: pass.value,
+          });
+          if (!error) return showList();
+
+          const status = (error as Err).status ?? 0;
+          msg.replaceChildren(
+            notice(
+              status === 429
+                ? 'Demasiados intentos. Espera unos minutos.'
+                : status >= 500
+                  ? 'El servidor no respondió. Inténtalo de nuevo.'
+                  : 'Correo o contraseña incorrectos.',
+              true
+            )
+          );
+          btn.disabled = false;
+          btn.textContent = 'Entrar';
+          pass.select();
+        },
+      },
+      h('h1', {}, 'Entrar'),
+      h('p', { class: 'lead' }, 'Panel privado.'),
+      msg,
+      h('div', { class: 'field' }, h('label', { for: 'email' }, 'Correo'), email),
+      h('div', { class: 'field' }, h('label', { for: 'password' }, 'Contraseña'), pass),
+      h('div', { class: 'actions' }, btn)
+    );
+    mount(form);
+    email.focus();
+  }
+
+  /* ───────── lista de poemas ───────── */
+
+  async function showList(flash?: { text: string; error?: boolean }) {
+    view = 'list';
+    dirty = false;
+    mount(h('p', { class: 'loading' }, 'Cargando poemas…'));
+
+    const [{ data: sess }, res] = await Promise.all([
+      sb.auth.getSession(),
+      sb
+        .from('poems')
+        .select('id, title, slug, published, published_at, updated_at')
+        .order('updated_at', { ascending: false }),
+    ]);
+
+    if (!sess.session) return showLogin();
+    if (res.error) {
+      if (isAuthError(res.error as Err)) return showLogin();
+      return mount(
+        notice(friendly(res.error as Err), true),
+        h('div', { class: 'actions' }, h('button', { class: 'btn', onclick: () => showList() }, 'Reintentar'))
+      );
+    }
+
+    const rows = (res.data ?? []) as Row[];
+    const email = sess.session.user.email ?? '';
+
+    const list = h('ul', { class: 'admin-list' });
+    for (const p of rows) list.append(itemFor(p));
+
+    mount(
+      flash ? notice(flash.text, flash.error) : null,
+      h(
+        'div',
+        { class: 'admin-bar' },
+        h('h1', {}, 'Mis poemas'),
+        h('button', { class: 'btn btn-primary', onclick: () => showEditor() }, 'Nuevo poema')
+      ),
+      rows.length ? list : h('p', { class: 'empty' }, 'Todavía no hay poemas. Escribe el primero.'),
+      h(
+        'div',
+        { class: 'actions', style: false },
+        h('a', { class: 'btn btn-quiet btn-sm', href: '/' }, 'Ver el sitio'),
+        h(
+          'button',
+          {
+            class: 'btn btn-quiet btn-sm',
+            onclick: async () => {
+              await sb.auth.signOut();
+              showLogin();
+            },
+          },
+          'Cerrar sesión'
+        ),
+        h('span', { class: 'meta' }, email)
+      )
+    );
+  }
+
+  function itemFor(p: Row): HTMLElement {
+    const go = (text: string, error = false) => showList({ text, error });
+
+    const togglePublish = async () => {
+      const patch = p.published
+        ? { published: false }
+        : { published: true, published_at: p.published_at ?? new Date().toISOString() };
+      const { data, error } = await sb.from('poems').update(patch).eq('id', p.id).select('id');
+      if (error) return go(friendly(error as Err), true);
+      if (!data?.length) return go(DENIED, true);
+      go(p.published ? 'El poema pasó a borrador.' : 'Poema publicado.');
+    };
+
+    const remove = async () => {
+      const yes = await ask('¿Eliminar este poema?', `«${p.title}» se borrará para siempre.`, 'Eliminar');
+      if (!yes) return;
+      const { data, error } = await sb.from('poems').delete().eq('id', p.id).select('id');
+      if (error) return go(friendly(error as Err), true);
+      if (!data?.length) return go(DENIED, true);
+      go('Poema eliminado.');
+    };
+
+    return h(
+      'li',
+      { class: 'admin-item' },
+      h('h2', {}, p.title),
+      h(
+        'div',
+        { class: 'meta' },
+        h('span', { class: 'badge' + (p.published ? '' : ' draft') }, p.published ? 'Publicado' : 'Borrador'),
+        p.published_at ? h('span', {}, niceDate(p.published_at)) : null,
+        h('span', {}, `/poema/${p.slug}`)
+      ),
+      h(
+        'div',
+        { class: 'actions' },
+        h('button', { class: 'btn btn-sm', onclick: () => editById(p.id) }, 'Editar'),
+        h('button', { class: 'btn btn-sm', onclick: togglePublish }, p.published ? 'Despublicar' : 'Publicar'),
+        p.published
+          ? h('a', { class: 'btn btn-quiet btn-sm', href: `/poema/${p.slug}`, target: '_blank', rel: 'noopener' }, 'Ver')
+          : null,
+        h('button', { class: 'btn btn-danger btn-sm', onclick: remove }, 'Eliminar')
+      )
+    );
+  }
+
+  async function editById(id: string) {
+    mount(h('p', { class: 'loading' }, 'Abriendo poema…'));
+    const { data, error } = await sb.from('poems').select('*').eq('id', id).maybeSingle();
+    if (error || !data) {
+      return showList({ text: error ? friendly(error as Err) : 'No encontré ese poema.', error: true });
+    }
+    showEditor(data as Poem);
+  }
+
+  /* ───────── editor ───────── */
+
+  function showEditor(poem?: Poem) {
+    view = 'edit';
+    dirty = false;
+    const wasPublished = !!poem?.published;
+    let slugTouched = !!poem;
+
+    const msg = h('div');
+    const title = h('input', {
+      id: 'title',
+      type: 'text',
+      required: true,
+      maxlength: 140,
+      autocomplete: 'off',
+      value: poem?.title ?? '',
+    });
+    const slug = h('input', {
+      id: 'slug',
+      type: 'text',
+      autocomplete: 'off',
+      autocapitalize: 'none',
+      spellcheck: false,
+      value: poem?.slug ?? '',
+    });
+    const date = h('input', {
+      id: 'date',
+      type: 'date',
+      value: poem ? isoToDate(poem.published_at) : isoToDate(new Date().toISOString()),
+    });
+    const body = h('textarea', {
+      id: 'body',
+      required: true,
+      spellcheck: true,
+      lang: 'es',
+      autocapitalize: 'sentences',
+      placeholder: 'Escribe aquí tus versos…',
+    });
+    body.value = poem?.body ?? '';
+
+    for (const el of [title, slug, date, body]) el.addEventListener('input', () => (dirty = true));
+    title.addEventListener('input', () => {
+      if (!slugTouched) slug.value = slugify(title.value);
+    });
+    slug.addEventListener('input', () => (slugTouched = true));
+
+    async function save(publish: boolean) {
+      msg.replaceChildren();
+      const t = title.value.trim();
+      const text = body.value.replace(/\r\n?/g, '\n').replace(/^(\s*\n)+/, '').replace(/\s+$/, '');
+      let s = slugify(slug.value || t);
+      if (!t || !text) {
+        msg.replaceChildren(notice('Faltan el título y los versos.', true));
+        return;
+      }
+      if (!s) s = 'poema-' + Math.random().toString(36).slice(2, 7);
+
+      const chosen = dateToIso(date.value);
+      const payload = {
+        title: t,
+        slug: s,
+        body: text,
+        published: publish,
+        published_at: chosen ?? (publish ? (poem?.published_at ?? new Date().toISOString()) : poem?.published_at ?? null),
+      };
+
+      buttons.forEach((b) => (b.disabled = true));
+      let error: Err | null = null;
+      let denied = false;
+      if (poem) {
+        const r = await sb.from('poems').update(payload).eq('id', poem.id).select('id');
+        error = r.error as Err | null;
+        denied = !r.error && !r.data?.length;
+      } else {
+        const r = await sb.from('poems').insert(payload).select('id');
+        error = r.error as Err | null;
+      }
+      buttons.forEach((b) => (b.disabled = false));
+
+      if (error) {
+        if (isAuthError(error)) return showLogin();
+        msg.replaceChildren(notice(friendly(error), true));
+        return;
+      }
+      if (denied) {
+        msg.replaceChildren(notice(DENIED, true));
+        return;
+      }
+      dirty = false;
+      showList({
+        text: publish ? (wasPublished ? 'Cambios guardados.' : 'Poema publicado.') : 'Borrador guardado.',
+      });
+    }
+
+    const mk = (label: string, publish: boolean, cls: string) =>
+      h('button', { class: `btn ${cls}`, type: 'button', onclick: () => save(publish) }, label);
+
+    const buttons = wasPublished
+      ? [mk('Guardar cambios', true, 'btn-primary'), mk('Pasar a borrador', false, '')]
+      : [mk('Publicar', true, 'btn-primary'), mk('Guardar borrador', false, '')];
+
+    const cancel = h(
+      'button',
+      {
+        class: 'btn btn-quiet',
+        type: 'button',
+        onclick: async () => {
+          if (dirty && !(await ask('¿Descartar los cambios?', 'Lo que escribiste no se ha guardado.', 'Descartar'))) return;
+          showList();
+        },
+      },
+      'Cancelar'
+    );
+
+    mount(
+      h(
+        'form',
+        { onsubmit: (e: Event) => e.preventDefault() },
+        h('div', { class: 'admin-bar' }, h('h1', {}, poem ? 'Editar poema' : 'Nuevo poema')),
+        msg,
+        h('div', { class: 'field' }, h('label', { for: 'title' }, 'Título'), title),
+        h(
+          'div',
+          { class: 'field' },
+          h('label', { for: 'body' }, 'Versos'),
+          body,
+          h('small', {}, 'Deja una línea en blanco entre estrofas. Los espacios al inicio se respetan.')
+        ),
+        h('div', { class: 'field' }, h('label', { for: 'date' }, 'Fecha'), date),
+        h(
+          'div',
+          { class: 'field' },
+          h('label', { for: 'slug' }, 'Enlace'),
+          slug,
+          h(
+            'small',
+            {},
+            wasPublished
+              ? 'Ojo: si cambias el enlace de un poema publicado, los links antiguos dejarán de funcionar.'
+              : 'Se genera solo a partir del título. Solo letras, números y guiones.'
+          )
+        ),
+        h('div', { class: 'actions' }, ...buttons, cancel)
+      )
+    );
+    title.focus();
+  }
+
+  /* ───────── arranque ───────── */
+
+  sb.auth.onAuthStateChange((event) => {
+    // Sesión vencida o cerrada en otra pestaña
+    if (event === 'SIGNED_OUT' && view !== 'login') showLogin();
+  });
+
+  sb.auth.getSession().then(({ data }) => (data.session ? showList() : showLogin()));
+</script>

@@ -1,0 +1,95 @@
+---
+import Base from '../../layouts/Base.astro';
+import Ornament from '../../components/Ornament.astro';
+import { getClient } from '../../lib/supabase';
+import { excerpt, formatDate, toStanzas } from '../../lib/format';
+
+const { slug } = Astro.params;
+const client = getClient();
+
+const [one, list] = await Promise.all([
+  client
+    .from('poems')
+    .select('title, slug, body, published_at')
+    .eq('slug', slug ?? '')
+    .eq('published', true)
+    .maybeSingle(),
+  client
+    .from('poems')
+    .select('title, slug')
+    .eq('published', true)
+    .order('published_at', { ascending: false }),
+]);
+
+if (one.error) console.error('[poema] Supabase:', one.error.message);
+if (!one.data) {
+  return Astro.rewrite('/404');
+}
+
+Astro.response.headers.set(
+  'Cache-Control',
+  'public, max-age=0, s-maxage=60, stale-while-revalidate=600'
+);
+
+const poem = one.data;
+const all = list.data ?? [];
+const i = all.findIndex((p) => p.slug === poem.slug);
+// La lista va de más nuevo a más viejo: "anterior" es el poema escrito antes.
+const prev = i >= 0 ? all[i + 1] : undefined;
+const next = i > 0 ? all[i - 1] : undefined;
+const stanzas = toStanzas(poem.body);
+---
+
+<Base title={poem.title} description={excerpt(poem.body, 2)}>
+  <article>
+    <header class="poem-head">
+      <h1 class="poem-title">{poem.title}</h1>
+      {
+        poem.published_at && (
+          <p class="poem-date">
+            <time datetime={poem.published_at}>{formatDate(poem.published_at)}</time>
+          </p>
+        )
+      }
+    </header>
+
+    <Ornament />
+
+    <div class="poem">
+      {
+        stanzas.map((stanza) => (
+          <p class="stanza">
+            {stanza.map((line) => (
+              <span class="verse">{line}</span>
+            ))}
+          </p>
+        ))
+      }
+    </div>
+  </article>
+
+  <Ornament />
+
+  <nav class="poem-nav" aria-label="Otros poemas">
+    {
+      prev && (
+        <a class="prev" href={`/poema/${prev.slug}`} rel="prev">
+          <small>← Anterior</small>
+          <span>{prev.title}</span>
+        </a>
+      )
+    }
+    {
+      next && (
+        <a class="next" href={`/poema/${next.slug}`} rel="next">
+          <small>Siguiente →</small>
+          <span>{next.title}</span>
+        </a>
+      )
+    }
+  </nav>
+
+  <p style="text-align:center">
+    <a class="back" href="/">Volver al índice</a>
+  </p>
+</Base>
