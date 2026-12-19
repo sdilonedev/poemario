@@ -278,16 +278,22 @@ main {
 }
 
 .stanza {
-  margin: 0 0 1.7em;
+  margin: 0 0 1.5em;
 }
 
+/* Cada verso es un bloque: si no cabe, se parte en líneas parejas (sin palabras
+   huérfanas) y la continuación entra un poco, como en un libro. */
 .verse {
   display: block;
-  padding-left: 1.6em;
-  text-indent: -1.6em;
-  min-height: 1.75em;
-  white-space: pre-wrap;
+  padding-left: 1.2em;
+  text-indent: -1.2em;
+  line-height: 1.5;
+  min-height: 1.5em;
+  margin-bottom: 0.3em; /* separa un verso del siguiente */
+  white-space: pre-wrap; /* respeta sangrías que escribas con espacios */
   overflow-wrap: break-word;
+  text-wrap: pretty;
+  text-wrap: balance;
 }
 
 .poem-nav {
@@ -330,6 +336,17 @@ main {
 }
 .back:hover {
   color: var(--accent);
+}
+
+/* Teléfonos: letra un poco menor y márgenes más estrechos para que quepan más palabras */
+@media (max-width: 30rem) {
+  .wrap {
+    padding-inline: max(1.1rem, env(safe-area-inset-left));
+  }
+  .poem {
+    font-size: 1rem;
+    line-height: 1.5;
+  }
 }
 
 /* ── Formularios y botones (admin) ──────────── */
