@@ -341,6 +341,19 @@ export const prerender = true;
     });
     body.value = poem?.body ?? '';
 
+    // Aviso: versos muy largos se parten en teléfonos pequeños
+    const LONG = 56;
+    const lengthNote = h('small', { role: 'status' });
+    const checkLength = () => {
+      const sizes = body.value.split('\n').map((l) => l.trimEnd().length);
+      const long = sizes.filter((n) => n > LONG).length;
+      lengthNote.textContent = long
+        ? `${long} ${long === 1 ? 'verso es largo' : 'versos son largos'} (el mayor, de ${Math.max(...sizes)} caracteres): en teléfonos pequeños se partirán en dos líneas. Puedes cortarlos tú donde prefieras.`
+        : '';
+    };
+    body.addEventListener('input', checkLength);
+    checkLength();
+
     for (const el of [title, slug, date, body]) el.addEventListener('input', () => (dirty = true));
     title.addEventListener('input', () => {
       if (!slugTouched) slug.value = slugify(title.value);
@@ -427,7 +440,8 @@ export const prerender = true;
           { class: 'field' },
           h('label', { for: 'body' }, 'Versos'),
           body,
-          h('small', {}, 'Deja una línea en blanco entre estrofas. Los espacios al inicio se respetan.')
+          h('small', {}, 'Deja una línea en blanco entre estrofas. Los espacios al inicio se respetan.'),
+          lengthNote
         ),
         h('div', { class: 'field' }, h('label', { for: 'date' }, 'Fecha'), date),
         h(

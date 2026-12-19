@@ -277,23 +277,33 @@ main {
   line-height: 1.75;
 }
 
+/* Medición: el script de la página mide el verso más ancho sin partirlo (ver [slug].astro)
+   y reduce la letra lo justo para que todo el poema quepa en una línea por verso. */
+.poem.measuring {
+  width: max-content;
+  max-width: none;
+}
+.poem.measuring .verse {
+  white-space: pre;
+  padding-left: 0;
+  text-indent: 0;
+}
+
 .stanza {
   margin: 0 0 1.5em;
 }
 
-/* Cada verso es un bloque: si no cabe, se parte en líneas parejas (sin palabras
-   huérfanas) y la continuación entra un poco, como en un libro. */
+/* Cada verso es un bloque: si no cabe, la primera línea llena todo el ancho y el resto
+   entra un poco (sangría francesa), como en un libro. `pretty` evita palabras sueltas. */
 .verse {
   display: block;
-  padding-left: 1.2em;
-  text-indent: -1.2em;
+  padding-left: 1.5em;
+  text-indent: -1.5em;
   line-height: 1.5;
   min-height: 1.5em;
   margin-bottom: 0.3em; /* separa un verso del siguiente */
   white-space: pre-wrap; /* respeta sangrías que escribas con espacios */
   overflow-wrap: break-word;
-  text-wrap: pretty;
-  text-wrap: balance;
 }
 
 .poem-nav {
@@ -341,7 +351,7 @@ main {
 /* Teléfonos: letra un poco menor y márgenes más estrechos para que quepan más palabras */
 @media (max-width: 30rem) {
   .wrap {
-    padding-inline: max(1.1rem, env(safe-area-inset-left));
+    padding-inline: max(1rem, env(safe-area-inset-left));
   }
   .poem {
     font-size: 1rem;

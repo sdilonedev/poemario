@@ -66,6 +66,35 @@ const stanzas = toStanzas(poem.body);
         ))
       }
     </div>
+
+    <!-- Ajusta el tamaño de letra al verso más largo (con un mínimo). Sin JS, los versos
+         largos simplemente se parten con sangría francesa. -->
+    <script is:inline>
+      (function () {
+        var MIN = 15; // px: por debajo de esto prefiero que el verso se parta
+        function fit() {
+          var poem = document.querySelector('.poem');
+          if (!poem) return;
+          poem.style.fontSize = '';
+          var max = parseFloat(getComputedStyle(poem).fontSize);
+          var box = poem.parentElement.clientWidth;
+          poem.classList.add('measuring');
+          var natural = poem.getBoundingClientRect().width;
+          poem.classList.remove('measuring');
+          if (natural > box) {
+            var size = Math.max(MIN, Math.floor(max * (box / natural) * 0.985 * 10) / 10);
+            poem.style.fontSize = size + 'px';
+          }
+        }
+        fit();
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+        var t;
+        addEventListener('resize', function () {
+          clearTimeout(t);
+          t = setTimeout(fit, 100);
+        });
+      })();
+    </script>
   </article>
 
   <Ornament />
